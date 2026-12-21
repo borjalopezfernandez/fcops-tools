@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-'''
+r'''
 
 FLEX Planning File (PPF) Parser CLI
 
@@ -47,8 +47,7 @@ except Exception as e:
 from eocfi.api    import version as eocfi_version
 from eocfi.api_xo import xo_check_library_version
 
-# FLX_OSC = 'FLX_OPER_MPL_ORBSCT_20240204T220001_99999999T999999_0001.EOF'
-FLX_OSC             = 'FLX_OPER_MPL_ORBSCT_20230703T000001_99999999T999999_0001.EOF'
+FLX_OSC             = 'FLX_OPER_MPL_ORBSCT_20260915T044228_99999999T999999_0002.EOF'
 FLX_AUX_UTMTIL      = 'flx_aux_utmtil_20190101T010101_20450101T010101_20240610T115500_01_FULL.dbl'
 FLX_SDF             = 'FLX_OPER_MPL_SW_DEF_00000000T000000_99999999T999999_0001.EOF'
 
