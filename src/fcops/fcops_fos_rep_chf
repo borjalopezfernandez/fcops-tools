@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""List the DEFRTS calibration datatakes found in a FLEX CHF report.
+
+A datatake is an LEU04YCY command whose most recent preceding CAL_IDENTIFI
+setting (parameters *_CAL_ST_CAL) is DEFRTS.
+Start = its ExecutionTime; stop = ExecutionTime of the next LEU03YCY
+(FLORIS Configuration).
+Datatake ID = the most recent *CALIB_ID_CAL value set up to that LEU04YCY.
+"""
+import fcops
+import sys
+import os
+import importlib
+import importlib.resources
+import csv
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+
+from loguru import logger
+logger = logger.patch(lambda record: record.update(name=record["file"].name))
+
+import click
+
+CAL_COMMAND             = 'LEU04YCY'
+STOP_COMMAND            = 'LEU03YCY'
+CAL_ID                  = 'DEFRTS'
+CAL_PARAM_SUFFIX        = '_CAL_ST_CAL'
+ID_PARAM_SUFFIX         = 'CALIB_ID_CAL'
+KML_NS                  = 'http://www.opengis.net/kml/2.2'
+FIELDS                  = ['datatake_id', 'start', 'stop', 'duration_s', 'interval', 'cal_id',
+                          'sequence', 'stop_command']
+
+FLX_OSC                 = 'FLX_OPER_MPL_ORBSCT_20260915T044228_99999999T999999_0002.EOF'
+FLX_SDF                 = 'FLX_OPER_MPL_SW_DEF_00000000T000000_99999999T999999_0001.EOF'
+
+
+# Configure debug logging
+def setup_debug_logging(debug_enabled):
+    """Setup debug logging if enabled."""
+    if debug_enabled:
+        logger.enable("fcops")
+        logger.add(
+            lambda msg: None,  # Dummy sink for now
+            level="DEBUG",
+            format="<level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+        )
+        logger.debug("Debug logging enabled")
+
+
+def _init_eocfi(debug : bool):
+
+    logger.debug(f'_init_eocfi {debug}')
+
+    path_orb_sct = importlib.resources.files(fcops) / 'data' / FLX_OSC
+    path_sdf     = importlib.resources.files(fcops) / 'data' / FLX_SDF
+
+    logger.info('PEDO')
+    print( type(debug) )
+    print( type(debug).__name__)
+    print( debug )
+
+    try:
+        import eocfi
+    except Exception as e:
+        print(f'Error importing eocfi: {e}')
+        print(f'Please install eocfi:') 
+        print('https://eop-cfi.esa.int/index.php/mission-cfi-software/eocfi-software')
+        sys.exit(1)
+
+    from eocfi.api_xl import xl_model_init
+    from eocfi.api_xl import xl_time_ref_init_file
+    from eocfi.api_xo import xo_orbit_init_file
+    from eocfi.api_xp import xp_atmos_init
+    from eocfi.api_xv import xv_swath_id_init
+    from eocfi.api_xv import xv_swathpos_compute
+    from eocfi.c_types import XV_Time
+    from eocfi.constants import XL_MODEL_DEFAULT, XP_STD_INIT, XV_UTC_TYPE, XV_FILE_SDF
+
+    
+
+    if debug == True:
+        logger.debug(f'initialise eocfi functions')
+    
+    if debug == True:
+        logger.info(f'xl_time_ref_init_file XL_MODEL_DEFAULT')
+    
+    xl_model_init(XL_MODEL_DEFAULT, debug)
+    
+    if debug == True:
+        logger.info(f'xl_time_ref_init_file {os.path.basename(str(path_orb_sct))}')
+    xl_time_ref_init_file(str(path_orb_sct), debug)
+    
+    if debug == True:
+        logger.info(f'xl_time_ref_init_file {os.path.basename(str(path_orb_sct))}')
+    xo_orbit_init_file(str(path_orb_sct), debug)
+    
+    if debug == True:
+        logger.info(f'xv_swath_id_init {os.path.basename(str(path_sdf))}')
+    swath_mode = XV_FILE_SDF
+    xv_swath_id_init(swath_mode, str(path_sdf), debug)
+
+
+
+def parse_time(text):
+    """Parse a report time into a naive datetime expressed in UTC."""
+    time = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    if time.tzinfo:
+        time = time.astimezone(timezone.utc).replace(tzinfo=None)
+    return time
+
+
+def read_commands(path):
+    """Return the timed commands of the report, in execution order."""
+    commands = []
+    for _, elem in ET.iterparse(path):
+        if elem.tag != "PktTcReportListElement":
+            continue
+        time = elem.findtext("ExecutionTime")
+        if time:
+            params = {
+                p.findtext("ParameterDescription", ""): p.findtext("ParamValue", "")
+                for p in elem.iter("PktTcReportParameterListElement")
+            }
+            commands.append({
+                "name": elem.findtext("CommandName", ""),
+                "sequence": elem.findtext("SequenceName", ""),
+                "time": parse_time(time),
+                "params": params,
+            })
+        elem.clear()
+    return sorted(commands, key=lambda c: c["time"])
+
+
+def find_datatakes(commands):
+    datatakes = []
+    cal_ids = set()
+    datatake_id = ""
+    for i, cmd in enumerate(commands):
+        found = {v for k, v in cmd["params"].items() if k.endswith(CAL_PARAM_SUFFIX)}
+        if found:
+            cal_ids = found
+        for key, value in cmd["params"].items():
+            if key.endswith(ID_PARAM_SUFFIX):
+                datatake_id = value
+        if cmd["name"] != CAL_COMMAND or CAL_ID not in cal_ids:
+            continue
+
+        following = next(
+            (c for c in commands[i + 1:] if c["name"] == STOP_COMMAND), None)
+        start = cmd["time"]
+        stop = following["time"] if following else None
+        datatakes.append({
+            "datatake_id": datatake_id,
+            "start": start.isoformat(timespec="milliseconds"),
+            "stop": stop.isoformat(timespec="milliseconds") if stop else "",
+            "duration_s": f"{(stop - start).total_seconds():.3f}" if stop else "",
+            "interval": f"{start:%Y%m%dT%H%M%S}_{stop:%Y%m%dT%H%M%S}" if stop else "",
+            "cal_id": CAL_ID,
+            "sequence": cmd["sequence"],
+            "stop_command": following["name"] if following else "",
+        })
+    return datatakes
+
+
+def write_csv(datatakes, out):
+    writer = csv.DictWriter(out, fieldnames=FIELDS, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(datatakes)
+
+
+def write_kml(datatakes, out, debug: bool):
+
+    logger.debug(f'write_kml {debug}')
+
+    _init_eocfi(debug = debug)
+
+    """One Placemark per datatake, with a TimeSpan and no geometry."""
+    ET.register_namespace("", KML_NS)
+
+    def add(parent, tag, text=None, **attrs):
+        elem = ET.SubElement(parent, f"{{{KML_NS}}}{tag}", attrs)
+        elem.text = text
+        return elem
+
+    root = ET.Element(f"{{{KML_NS}}}kml")
+    document = add(root, "Document")
+    add(document, "name", f"{CAL_ID} datatakes")
+    for take in datatakes:
+        placemark = add(document, "Placemark")
+        add(placemark, "name", f"{CAL_ID} {take['datatake_id']}")
+        span = add(placemark, "TimeSpan")
+        add(span, "begin", take["start"] + "Z")
+        if take["stop"]:
+            add(span, "end", take["stop"] + "Z")
+        extended = add(placemark, "ExtendedData")
+        for field in FIELDS:
+            add(add(extended, "Data", name=field), "value", str(take[field]))
+    ET.indent(root)
+    out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+    out.write(ET.tostring(root, encoding="unicode") + "\n")
+
+
+WRITERS = {"csv": write_csv, "kml": write_kml}
+
+
+@click.command(help=__doc__.splitlines()[0],
+               context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("chf", type=click.Path(exists=True, dir_okay=False))
+@click.option("-f", "--format", "fmt", default="csv", show_default=True,
+              type=click.Choice(list(WRITERS), case_sensitive=False),
+              help="Output format.")
+@click.option("-o", "--output", type=click.File("w", encoding="utf-8"),
+              default="-", help="Output file (default: stdout).")
+@click.option('--Debug', '-D',       is_flag = True, default = False,    help = 'Debug flag for verbose messages')
+@click.pass_context
+
+def main(ctx, chf, fmt, output, debug: bool):
+
+    logger.debug(f'main {debug}')
+
+    # Ensure that ctx.obj exists
+    if ctx.obj is None:
+        ctx.obj = {}
+    
+    ctx.obj['debug'] = debug
+    
+    setup_debug_logging(debug)
+    
+    WRITERS[fmt](find_datatakes(read_commands(chf)), output, debug = debug)
+
+
+if __name__ == "__main__":
+    main()

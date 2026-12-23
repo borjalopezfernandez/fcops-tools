@@ -13,6 +13,7 @@ Command-line interface for parsing and querying FLEX mission planning XML files.
 
 from operator import pos
 import os
+import sys
 import click
 import json
 import importlib
@@ -42,7 +43,7 @@ except Exception as e:
     print(f'Error importing eocfi: {e}')
     print(f'Please install eocfi:') 
     print('https://eop-cfi.esa.int/index.php/mission-cfi-software/eocfi-software')
-    exit(1)
+    sys.exit(1)
 
 from eocfi.api    import version as eocfi_version
 from eocfi.api_xo import xo_check_library_version

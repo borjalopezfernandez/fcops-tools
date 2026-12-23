@@ -21,7 +21,7 @@ CONTEXT_SETTINGS = {"help_option_names": ['-h', '--help'], "max_content_width" :
 @click.option('--Silent', '-S',      is_flag = True, default = False,    help = 'Avoid logging messages')
 @click.option('--Debug', '-D',       is_flag = True, default = False,    help = 'Debug flag for verbose messages')
 
-def query_datatakes(start: str, end: str, type: str, baseline: str, csv: bool, version: bool, silent: bool, debug: bool):
+def query_products(start: str, end: str, type: str, baseline: str, csv: bool, version: bool, silent: bool, debug: bool):
 
     """
 
@@ -45,15 +45,18 @@ def query_datatakes(start: str, end: str, type: str, baseline: str, csv: bool, v
     - L1C_FLXSYN
     \b
 
-
+    
     \b
-
     FLEXL0CALProductsInternal:
     ['L0__CLOUD_', 'L0__CTE___', 'L0__DARKNP', 'L0__DARKOC', 'L0__DARKSR', 'L0__DEFDAR', 'L0__DEFRTS', 'L0__DEFSUN', 'L0__DRKMTF', 'L0__DRKSTR', 'L0__LINDAR', 'L0__LINDES', 'L0__LINSEA', 'L0__LINSUN', 'L0__MOONSL', 'L0__MOON__', 'L0__SUN___']:
-
     \b
     
 
+    \b
+    FLEXL1BCalProductsInternal:
+    ['RAC_CLOUD_', 'RAC_DARKNP', 'RAC_DARKOC', 'RAC_DARKSR', 'RAC_DEFDAR', 'RAC_DEFRTS', 'RAC_DEFSUN', 'RAC_DRKMTF', 'RAC_DRKSTR', 'RAC_SUN___', 'RAC_MOONSL']:
+    \b
+    
 
     \b
     Query MAAP catalogue for FLEX products data-take information within some time interval and product type within the following collections:
@@ -135,6 +138,9 @@ def query_datatakes(start: str, end: str, type: str, baseline: str, csv: bool, v
     if type in ['L1B_OBS___']:
         flex_collections = ['FLEXL1BEOProductsInternal']
 
+    if type in ['RAC_CLOUD_', 'RAC_DARKNP', 'RAC_DARKOC', 'RAC_DARKSR', 'RAC_DEFDAR', 'RAC_DEFRTS', 'RAC_DEFSUN', 'RAC_DRKMTF', 'RAC_DRKSTR', 'RAC_SUN___', 'RAC_MOONSL']:
+        flex_collections = ['FLEXL1BCalProductsInternal']
+
     if type in ['L1C_FLXSYN']:
         flex_collections = ['FLEXL1CEOProductsInternal']
 
@@ -152,10 +158,6 @@ def query_datatakes(start: str, end: str, type: str, baseline: str, csv: bool, v
 
     if type in ['ANC_ATTRES', 'ANC_ORBRES', 'ANC_ROTLOS']:
         flex_collections = ['FLEXL1BAncProductsInternal']
-
-
-    
-
 
 
     if flex_collections is None:
@@ -277,6 +279,6 @@ def query_datatakes(start: str, end: str, type: str, baseline: str, csv: bool, v
 
 
 if __name__ == '__main__':
-    query_datatakes()
+    query_products()
 
 exit(0)
