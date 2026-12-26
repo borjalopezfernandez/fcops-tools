@@ -7,6 +7,8 @@ Start = its ExecutionTime; stop = ExecutionTime of the next LEU03YCY
 (FLORIS Configuration).
 Datatake ID = the most recent *CALIB_ID_CAL value set up to that LEU04YCY.
 """
+from numpy import add
+
 import fcops
 import sys
 import os
@@ -14,7 +16,7 @@ import importlib
 import importlib.resources
 import csv
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from loguru import logger
 logger = logger.patch(lambda record: record.update(name=record["file"].name))
@@ -49,15 +51,11 @@ def setup_debug_logging(debug_enabled):
 
 def _init_eocfi(debug : bool):
 
-    logger.debug(f'_init_eocfi {debug}')
+    if debug == True:
+        logger.debug(f'_init_eocfi {debug}')
 
     path_orb_sct = importlib.resources.files(fcops) / 'data' / FLX_OSC
     path_sdf     = importlib.resources.files(fcops) / 'data' / FLX_SDF
-
-    logger.info('PEDO')
-    print( type(debug) )
-    print( type(debug).__name__)
-    print( debug )
 
     try:
         import eocfi
@@ -75,9 +73,7 @@ def _init_eocfi(debug : bool):
     from eocfi.api_xv import xv_swathpos_compute
     from eocfi.c_types import XV_Time
     from eocfi.constants import XL_MODEL_DEFAULT, XP_STD_INIT, XV_UTC_TYPE, XV_FILE_SDF
-
     
-
     if debug == True:
         logger.debug(f'initialise eocfi functions')
     
@@ -100,13 +96,76 @@ def _init_eocfi(debug : bool):
     xv_swath_id_init(swath_mode, str(path_sdf), debug)
 
 
+def _eocfi_time_2_orbit(datetime_utc, debug : bool):
+
+    if debug == True:
+        logger.debug(f'_eocfi_time_2_orbit {debug}')
+
+    from eocfi.api_xo import xo_time_to_orbit
+    from eocfi.api_xo import xo_orbit_get_osv_compute_validity
+    from eocfi.api_xo import xo_osv_compute
+    from eocfi.api_xl import xl_position_on_orbit
+    from eocfi.converters import datetime_utc_to_mjd2000
+    from eocfi.constants import XL_TIME_UTC, XL_ANGLE_TYPE_TRUE_LAT_EF, XL_DER_2ND
+
+    return_values = {}
+
+    mjd2000     = datetime_utc_to_mjd2000(datetime_utc)
+    xo_orbit    = xo_time_to_orbit(XL_TIME_UTC, mjd2000, debug)
+    
+    return_values['abs_orbit']                  = xo_orbit['abs_orbit']
+    return_values['anx_time_seconds']           = xo_orbit['anx_time_seconds']
+    return_values['anx_time_microseconds']      = xo_orbit['anx_time_microseconds']
+
+    xo_validity_time_osv  = xo_orbit_get_osv_compute_validity(debug)
+        
+    if mjd2000 > xo_validity_time_osv['stop'] or mjd2000 < xo_validity_time_osv['start']:
+        logger.error(f'input time {mjd2000} is out of range to convert to Orbit & ANX')
+        sys.exit(99)
+      
+    cs_coordinates = xo_osv_compute(XL_TIME_UTC, mjd2000, debug)
+    
+    pos = [ cs_coordinates['pos_x'], cs_coordinates['pos_y'], cs_coordinates['pos_z'] ]
+    vel = [ cs_coordinates['vel_x'], cs_coordinates['vel_y'], cs_coordinates['vel_z'] ]
+    acc = [ cs_coordinates['acc_x'], cs_coordinates['acc_y'], cs_coordinates['acc_z'] ]
+    
+    angle_type  = XL_ANGLE_TYPE_TRUE_LAT_EF
+    time_ref    = XL_TIME_UTC
+    deriv       = XL_DER_2ND
+    
+    ops_angle = xl_position_on_orbit(angle_type, time_ref, mjd2000, pos, vel, acc, deriv, debug)
+    return_values['angle'] = ops_angle['angle']
+
+    return return_values
+
+
+def _eocfi_swath_pos(datetime_utc, debug : bool):
+
+    try:
+        import eocfi
+    except Exception as e:
+        print(f'Error importing eocfi: {e}')
+        print(f'Please install eocfi:') 
+        print('https://eop-cfi.esa.int/index.php/mission-cfi-software/eocfi-software')
+        sys.exit(1)
+    
+    from eocfi.api_xv import xv_swathpos_compute
+    from eocfi.c_types import XV_Time
+    from eocfi.constants import XV_UTC_TYPE
+    
+    time_swath          = XV_Time()
+    time_swath.type     = XV_UTC_TYPE
+    time_swath.utc_time = eocfi.converters.datetime_utc_to_mjd2000(datetime_utc)
+    pos                 = xv_swathpos_compute(time_swath, False)
+    return pos
+
 
 def parse_time(text):
-    """Parse a report time into a naive datetime expressed in UTC."""
+    """Parse a report time into a timezone-aware datetime expressed in UTC."""
     time = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
-    if time.tzinfo:
-        time = time.astimezone(timezone.utc).replace(tzinfo=None)
-    return time
+    if time.tzinfo is None:
+        return time.replace(tzinfo=timezone.utc)
+    return time.astimezone(timezone.utc)
 
 
 def read_commands(path):
@@ -148,11 +207,11 @@ def find_datatakes(commands):
         following = next(
             (c for c in commands[i + 1:] if c["name"] == STOP_COMMAND), None)
         start = cmd["time"]
-        stop = following["time"] if following else None
+        stop  = following["time"] if following else None
         datatakes.append({
             "datatake_id": datatake_id,
-            "start": start.isoformat(timespec="milliseconds"),
-            "stop": stop.isoformat(timespec="milliseconds") if stop else "",
+            "start": start.replace(tzinfo=None).isoformat(timespec="milliseconds"),
+            "stop": stop.replace(tzinfo=None).isoformat(timespec="milliseconds") if stop else "",
             "duration_s": f"{(stop - start).total_seconds():.3f}" if stop else "",
             "interval": f"{start:%Y%m%dT%H%M%S}_{stop:%Y%m%dT%H%M%S}" if stop else "",
             "cal_id": CAL_ID,
@@ -162,16 +221,28 @@ def find_datatakes(commands):
     return datatakes
 
 
-def write_csv(datatakes, out):
+def write_csv(datatakes, out, debug):
+    if debug == True:
+        logger.debug(f'write_csv {debug}')
     writer = csv.DictWriter(out, fieldnames=FIELDS, lineterminator="\n")
     writer.writeheader()
     writer.writerows(datatakes)
 
 
-def write_kml(datatakes, out, debug: bool):
+def write_kml(datatakes, out, debug):
+    from eocfi.api_xo import xo_time_to_orbit
+    from eocfi.api_xo import xo_orbit_get_osv_compute_validity
+    from eocfi.api_xo import xo_osv_compute
+    from eocfi.api_xl import xl_position_on_orbit
+    from eocfi.converters import datetime_utc_to_mjd2000
+    from eocfi.constants import XL_TIME_UTC, XL_ANGLE_TYPE_TRUE_LAT_EF, XL_DER_2ND
 
-    logger.debug(f'write_kml {debug}')
+    if debug == True:
+        logger.debug(f'write_kml {debug}')
 
+    if debug == True:
+        logger.debug(f'_init_eocfi(debug = {debug})')
+    
     _init_eocfi(debug = debug)
 
     """One Placemark per datatake, with a TimeSpan and no geometry."""
@@ -184,17 +255,79 @@ def write_kml(datatakes, out, debug: bool):
 
     root = ET.Element(f"{{{KML_NS}}}kml")
     document = add(root, "Document")
+
+    style_cal = ET.SubElement(document, 'Style')
+    style_cal.set('id', 'calibrationStyle')
+                
+    line_style_cal = ET.SubElement(style_cal, 'LineStyle')
+    ET.SubElement(line_style_cal, 'color').text = 'ff0000ff'  # blue
+    ET.SubElement(line_style_cal, 'width').text = '2'
+
     add(document, "name", f"{CAL_ID} datatakes")
     for take in datatakes:
         placemark = add(document, "Placemark")
-        add(placemark, "name", f"{CAL_ID} {take['datatake_id']}")
+        add(placemark, "name", f"{CAL_ID} DT#{take['datatake_id']}")
+        ET.SubElement(placemark, 'styleUrl').text    = f'#calibrationStyle'
         span = add(placemark, "TimeSpan")
-        add(span, "begin", take["start"] + "Z")
-        if take["stop"]:
-            add(span, "end", take["stop"] + "Z")
+
+        start_time      = parse_time(take['start'])
+        stop_time       = parse_time(take['stop']) if take['stop'] else None
+        duration        = stop_time - start_time
+
+        add(span, "begin", start_time.replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z")
+        if stop_time:
+            add(span, "end", stop_time.replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z")
         extended = add(placemark, "ExtendedData")
         for field in FIELDS:
             add(add(extended, "Data", name=field), "value", str(take[field]))
+
+        orbit_start = _eocfi_time_2_orbit(datetime_utc = start_time, debug = debug)
+        orbit_end   = _eocfi_time_2_orbit(datetime_utc = stop_time, debug = debug)
+
+        add(add(extended, "Data", name='abs_orbit_start'), "value", str(orbit_start['abs_orbit']))
+        add(add(extended, "Data", name='anx_time_seconds_start'), "value", str(orbit_start['anx_time_seconds']))
+        add(add(extended, "Data", name='anx_angle_degrees_start'), "value", str(orbit_start['angle']))
+
+        add(add(extended, "Data", name='abs_orbit_end'), "value", str(orbit_end['abs_orbit']))
+        add(add(extended, "Data", name='anx_time_seconds_end'), "value", str(orbit_end['anx_time_seconds']))
+        add(add(extended, "Data", name='anx_angle_degrees_end'), "value", str(orbit_end['angle']))
+
+        positions_west  = []
+        positions_east  = []
+
+        current_time    = start_time
+        separation      = None
+        while current_time <= stop_time:
+            swath_pos = _eocfi_swath_pos(current_time, debug = debug)
+            # Avoid the swath middle point pos[1][1]
+            positions_west.append(swath_pos[1][0])
+            positions_east.append(swath_pos[1][2])
+            current_time += timedelta(seconds = 10)
+         
+        # ---------------------------------------------------------
+        # Build coordinates list from all positions, connecting the first point of each swath
+        # Need to go backwards from the end to the start to connect the last point of each swath, 
+        # otherwise the ring will be twisted and not closed properly
+        
+        coords = []
+                                      
+        for pos in positions_east:
+            coord = f"{pos['lon']},{pos['lat']},{pos['alt']}"
+            coords.append(coord)
+        
+        for pos in reversed(positions_west):
+            coord = f"{pos['lon']},{pos['lat']},{pos['alt']}"
+            coords.append(coord)
+        
+        coord = f"{positions_east[0]['lon']},{positions_east[0]['lat']},{positions_east[0]['alt']}"
+        coords.append(coord)
+        coordinates_text = "\n          ".join(coords)
+
+        linear_ring     = ET.SubElement(placemark, 'LinearRing')
+        ET.SubElement(linear_ring, 'tesselate').text     = 'true'
+        ET.SubElement(linear_ring, 'altitudeMode').text  = 'clampToGround'                    
+        ET.SubElement(linear_ring, 'coordinates').text = coordinates_text
+
     ET.indent(root)
     out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
     out.write(ET.tostring(root, encoding="unicode") + "\n")
@@ -216,8 +349,6 @@ WRITERS = {"csv": write_csv, "kml": write_kml}
 
 def main(ctx, chf, fmt, output, debug: bool):
 
-    logger.debug(f'main {debug}')
-
     # Ensure that ctx.obj exists
     if ctx.obj is None:
         ctx.obj = {}
@@ -226,7 +357,7 @@ def main(ctx, chf, fmt, output, debug: bool):
     
     setup_debug_logging(debug)
     
-    WRITERS[fmt](find_datatakes(read_commands(chf)), output, debug = debug)
+    WRITERS[fmt]( find_datatakes(read_commands( chf )), output, debug )
 
 
 if __name__ == "__main__":
