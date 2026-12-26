@@ -6,6 +6,7 @@
 
 '''
 
+import sys
 import os
 import json
 from pystac_client import Client
@@ -45,7 +46,7 @@ def query_datatake_id(id: str, type: str, version: bool, silent: bool, debug: bo
 
     if version == True:
         print(f"{os.path.basename(__file__)} - {package_version('fcops')}")
-        exit(0)
+        sys.exit(0)
 
     URL_LANDING_PAGE    = 'https://catalog.maap.eo.esa.int/catalogue/'
     FLEX_COLLECTIONS    = ['FLEXL0EOProductsInternal', 'FLEXL1BEOProductsInternal', 'FLEXL1BCalProductsInternal', 'FLEXL1CEOProductsInternal', 'FLEXL2EOProductsInternal']

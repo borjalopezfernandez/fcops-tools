@@ -18,6 +18,8 @@ import csv
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 
+from importlib.metadata import version as package_version
+
 from loguru import logger
 logger = logger.patch(lambda record: record.update(name=record["file"].name))
 
@@ -338,16 +340,32 @@ WRITERS = {"csv": write_csv, "kml": write_kml}
 
 @click.command(help=__doc__.splitlines()[0],
                context_settings={"help_option_names": ["-h", "--help"]})
-@click.argument("chf", type=click.Path(exists=True, dir_okay=False))
+@click.argument("chf", type=click.Path(exists=True, dir_okay=False), required = False)
 @click.option("-f", "--format", "fmt", default="csv", show_default=True,
               type=click.Choice(list(WRITERS), case_sensitive=False),
               help="Output format.")
 @click.option("-o", "--output", type=click.File("w", encoding="utf-8"),
               default="-", help="Output file (default: stdout).")
+@click.option('--version', '-v',     is_flag = True, default = False,    help = 'It shows the version')
 @click.option('--Debug', '-D',       is_flag = True, default = False,    help = 'Debug flag for verbose messages')
 @click.pass_context
 
-def main(ctx, chf, fmt, output, debug: bool):
+def main(ctx, chf, fmt, output, version, debug: bool):
+
+    if version == True:
+        print(f"{os.path.basename(__file__)} - {package_version('fcops')}")
+
+        try:
+            import eocfi
+            from eocfi.api    import version as eocfi_version
+            from eocfi.api_xo import xo_check_library_version
+            print()
+            print(f'eocfi - {eocfi_version()}')
+            xo_check_library_version()
+        except Exception as e:
+            sys.exit(0)
+
+        sys.exit(0)
 
     # Ensure that ctx.obj exists
     if ctx.obj is None:
